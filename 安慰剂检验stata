@@ -1,0 +1,368 @@
+安慰剂检验
+                                  ***普通因果回归 (非)平衡面板 随机构造解释变量的安慰剂检验***
+//基准回归
+reghdfe SDLA_w ESG_w SIZE_w LEV_w ROA_w GROWTH_w CF_w FA_w BOARD_w TOP1_w SOE_w MH_w,a(S YEAR INDUSTRY) vce(cluster S)
+//安慰剂检验   表示出真实值：xline(-0.15, lp(dash))  画出真实值：xlabel(-0.16(0.02)0.04)     ESG_w 是解释变量
+cap erase "simulation.dta"
+permute ESG_w beta =_b[ESG_w] se=_se[ESG_w] df=e(df_r),reps(500) rseed(123) saving("simulation.dta"):reghdfe SDLA_w ESG_w SIZE_w LEV_w ROA_w GROWTH_w CF_w FA_w BOARD_w TOP1_w SOE_w MH_w,a(S YEAR INDUSTRY) vce(cluster S)
+use "simulation.dta",clear
+gen t_value = beta / se
+gen p_value = 2*ttail(df,abs(beta/se))/// 计算出t值和p值
+//画图：系数
+dpplot beta,xline(-0.152, lp(dash)) xlabel(-0.16(0.02)0.04) xtitle("虚假估计系数") ytitle("密度") scheme(tufte)
+//画图：P值
+dpplot p_value,xline(-0.152, lp(dash)) xlabel(-0.5(0.2)1.00) xtitle("虚假P值") ytitle("密度") scheme(tufte)
+//画图：T值
+dpplot t_value,xline(-0.152, lp(dash)) xlabel(-3(1)3) xtitle("虚假T值") ytitle("密度") scheme(tufte)
+将系数和P值画一个图里：从视频BV1ar4y1Y7Za找的，我觉得最好不用这个
+twoway (kdensity beta) (scatter p_value beta, msymbol(smcircle_hollow) mcolor(black)), ///
+title("安慰剂检验") ///
+xlabel(-0.16(0.02)0.04) ylabel(,angle(0)) ///
+xline(-0.15, lwidth(vthin) lp(shortdash)) xtitle("虚假估计系数") ///
+yline(0.1,lwidth(vthin) lp(dash)) ytitle("虚假P值") ///
+legend(label(1 "估计密度") label( 2 "P值")) ///
+plotregion(style(none)) 
+graphregion(color(white)) 
+//不能随意构造被解释变量，因为被解释变量没有回归系数
+                                   ***单时点DID （非）平衡面板 虚构时间的安慰剂检验***
+//方法一将试验区政策的实施时间提前1年，或者2年，3年。如果遇到提前很多年情况后显著性还不变，就采用方法2，方法二特别好用
+gen post2=(year>=2017)
+gen post3=(year>=2016)
+gen post4=(year>=2015)
+
+gen did2=post2*treat
+gen did3=post3*treat
+gen did4=post4*treat
+
+xtreg mpl did2 cf gl size age lev roa growth fa  i.year,fe r
+outreg2 using result.doc,replace tstat bdec(4) tdec(4) ctitle(2017)
+xtreg mpl did3 cf gl size age lev roa growth fa  i.year,fe r
+outreg2 using result.doc,append tstat bdec(4) tdec(4) ctitle(2016)
+xtreg mpl did4 cf gl size age lev roa growth fa  i.year,fe r
+outreg2 using result.doc,append tstat bdec(4) tdec(4) ctitle(2015)
+
+//方法二
+//下载命令
+ssc install didplacebo, replace
+//基准回归
+xtreg mpl tp cf gl size age lev roa growth fa  i.year,fe r
+//存储结果
+estimates store did_result
+//虚构时间安慰剂，tp是解释变量，pbotime(1(1)3)前面两个1不用变，为什么后面那个是3呢，我们把政策提前只能在2015,2016,2017三年里面进行选择
+didplacebo did_result, treatvar(tp) pbotime(1(1)3)
+
+                                      ***单时点did虚构处理组***
+//记住文件路径
+use "D:\45code\day16 安慰剂检验\表2单时点DID数据.dta"
+//记住基准回归的真实系数 0.071
+xtreg mpl tp cf gl size age lev roa growth fa  i.year,fe r
+//查看对照组和实验组中的个体数量 1731
+bys treat:distinct stkcd
+//安慰剂
+mat b = J(100,1,0)
+mat se = J(100,1,0) 
+mat p = J(100,1,0) 
+forvalues i=1/100{
+ use "D:\45code\day16 安慰剂检验\表2单时点DID数据.dta" ,clear
+ xtset stkcd year
+ sample 1, count by(stkcd)
+ sample 1731, count
+ keep stkcd
+ save 安慰剂抽取数据.dta, replace
+ merge 1:m stkcd using "D:\45code\day16 安慰剂检验\表2单时点DID数据.dta"
+ xtset stkcd year
+ gen treat_aw = (_merge == 3)
+ gen period = (year >= 2018)
+ gen did = treat_aw*period
+ qui xtreg mpl did cf gl size age lev roa growth fa  i.year,fe r
+ mat b[`i',1] = _b[did]
+ mat se[`i',1] = _se[did]
+ mat p[`i',1] = 2*ttail(e(df_r), abs(_b[did]/_se[did]))
+}
+svmat b, names(coef)
+svmat se, names(se)
+svmat p, names(pvalue)
+drop if pvalue1==.
+label var pvalue1 p值
+label var coef1 估计系数
+keep coef1 se1 pvalue1 
+twoway (kdensity coef1, yaxis(2)) (scatter pvalue1 coef1, msymbol(smcircle_hollow) mcolor(grey) yaxis(1)), ///
+xlabel(-0.15(0.05)0.15,nogrid format(%4.2f))  ///
+ytitle("p" "值",orientation(horizontal) axis(1)) ///
+ytitle("核" "密" "度",orientation(horizontal) axis(2)) ///
+ylabel(0(0.2)1,nogrid axis(1) format(%7.1f) angle(0)) ///
+ylabel(,axis(2) angle(0)) ///
+xline(0.071, lwidth(vthin) lp(shortdash)) xtitle("估计系数") ///
+yline(0.1,lwidth(vthin) lp(dash)) ytitle("p值") ///
+legend(label(1 "估计系数核密度") label( 2 "p值"))  ///
+plotregion(style(none)) ///
+graphregion(color(white))  ///
+saving(安慰剂检验图.png,replace)
+//画图：系数
+dpplot coef1,xline(0.071, lp(dash)) xlabel(-0.05(0.01)0.05) xtitle("虚假估计系数") ytitle("密度") scheme(tufte)
+//画图：P值
+dpplot pvalue1, xtitle("虚假P值") ytitle("密度") scheme(tufte)
+
+                                       ***单时点did混合虚构安慰剂***
+//记住文件路径
+use "D:\45code\day16 安慰剂检验\表2单时点DID数据.dta"
+//记住基准回归的真实系数 0.071
+xtreg mpl tp cf gl size age lev roa growth fa  i.year,fe r
+//查看对照组和实验组中的个体数量 1731个处理组
+bys treat:distinct stkcd
+
+//安慰剂
+mat b = J(100,1,0)
+mat se = J(100,1,0) 
+mat p = J(100,1,0) 
+forvalues i=1/100{
+use "D:\45code\day16 安慰剂检验\表2单时点DID数据.dta" ,clear
+ duplicates drop year,force
+ drop if year==2014
+ sample 1, count
+ keep  year
+ rename year actionyear
+ save 抽取时间.dta,replace
+ use "D:\45code\day16 安慰剂检验\表2单时点DID数据.dta",clear
+ xtset stkcd year
+ sample 1, count by(stkcd)
+ sample 1731, count
+ keep stkcd
+ save 安慰剂抽取数据.dta, replace
+ merge 1:m stkcd using "D:\45code\day16 安慰剂检验\表2单时点DID数据.dta"
+ xtset stkcd year
+ gen treat_aw = (_merge == 3)
+ drop _merge
+ merge using 抽取时间.dta
+ egen Actionyear=min(actionyear)
+ gen period = (year >= Actionyear)
+ gen did = treat_aw*period
+ qui xtreg mpl did cf gl size age lev roa growth fa  i.year,fe r
+ mat b[`i',1] = _b[did]
+ mat se[`i',1] = _se[did]
+ mat p[`i',1] = 2*ttail(e(df_r), abs(_b[did]/_se[did]))
+}
+svmat b, names(coef)
+svmat se, names(se)
+svmat p, names(pvalue)
+drop if pvalue1==.
+label var pvalue1 p值
+label var coef1 估计系数
+keep coef1 se1 pvalue1 
+twoway (kdensity coef1, yaxis(2)) (scatter pvalue1 coef1, msymbol(smcircle_hollow) mcolor(grey) yaxis(1)), ///
+xlabel(-0.15(0.05)0.15,nogrid format(%4.2f))  ///自己根据回归结果调整xlabel
+ytitle("p" "值",orientation(horizontal) axis(1)) ///
+ytitle("核" "密" "度",orientation(horizontal) axis(2)) ///
+ylabel(0(0.2)1,nogrid axis(1) format(%7.1f) angle(0)) ///
+ylabel(,axis(2) angle(0)) ///
+xline(0.071, lwidth(vthin) lp(shortdash)) xtitle("估计系数") ///只有这地方要变动，把真实系数值放进去
+yline(0.1,lwidth(vthin) lp(dash)) ytitle("p值") ///
+legend(label(1 "估计系数核密度") label( 2 "p值"))  ///
+plotregion(style(none)) ///
+graphregion(color(white))  ///
+saving(安慰剂检验图.png,replace)
+//画图：系数
+dpplot coef1,xline(0.071, lp(dash)) xlabel(-0.05(0.01)0.05) xtitle("虚假估计系数") ytitle("密度") scheme(tufte)
+//画图：P值
+dpplot pvalue1, xtitle("虚假P值") ytitle("密度") scheme(tufte)
+
+                                  ***多时点did时间安慰剂-简单提前***
+use "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta" ,clear
+//生成此数据的冲击时间变量，仅适用于本演示数据(已生成)
+gen aaa=year if DT==1
+bys province:egen action=min(aaa)
+//生成分组变量，仅适用于本演示数据(已生成)
+bys stkcd:egen treat=max(DT)
+replace treat=1 if action<3000
+//生成虚假的冲击时间变量
+xtset stkcd year
+gen action1=action-1 if treat==1
+gen action2=action-2 if treat==1
+gen action3=action-3 if treat==1
+//生成虚假的解释变量
+gen did1=(year>=action1)
+gen did2=(year>=action2)
+gen did3=(year>=action3)
+//将解释变量代入基准回归
+xtreg Patent did1 Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
+outreg2 using result.doc,replace tstat bdec(4) tdec(4) ctitle(1)
+xtreg Patent did2 Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
+outreg2 using result.doc,append tstat bdec(4) tdec(4) ctitle(2)
+xtreg Patent did3 Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
+outreg2 using result.doc,append tstat bdec(4) tdec(4) ctitle(3)
+
+                                   ***多时点did时间安慰剂-小事件型***
+//记住文件路径
+use  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta"
+//记住基准回归的真实系数 0.1039
+xtreg Patent DT Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
+
+//正式开始
+mat b = J(100,1,0)
+mat se = J(100,1,0) 
+mat p = J(100,1,0) 
+forvalues i=1/100{
+ use "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta",clear
+ xtset stkcd year
+ drop if treat==0
+ gen nnn=1
+ bys stkcd:gen bbb=sum(nnn)
+ sample 1 if bbb!=1, count by(stkcd)
+ drop if bbb==1
+ keep stkcd year
+ rename year policy_year
+ save 抽取年份.dta, replace
+ merge 1:m stkcd using  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta"
+ xtset stkcd year
+ gen period = (year >= policy_year)
+ gen did = treat*period
+ qui xtreg Patent did Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
+ mat b[`i',1] = _b[did]
+ mat se[`i',1] = _se[did]
+ mat p[`i',1] = 2*ttail(e(df_r), abs(_b[did]/_se[did]))
+}
+svmat b, names(coef)
+svmat se, names(se)
+svmat p, names(pvalue)
+drop if pvalue1 ==.
+label var pvalue1 p值
+label var coef1 估计系数
+keep coef1 se1 pvalue1 
+twoway (kdensity coef1, yaxis(2)) (scatter pvalue1 coef1, msymbol(smcircle_hollow) mcolor(grey) yaxis(1)), ///
+xlabel(-0.15(0.05)0.15,nogrid format(%4.2f))  ///
+ytitle("p" "值",orientation(horizontal) axis(1)) ///
+ytitle("核" "密" "度",orientation(horizontal) axis(2)) ///
+ylabel(0(0.2)1,nogrid axis(1) format(%7.1f) angle(0)) ///
+ylabel(,axis(2) angle(0)) ///
+xline(0.1039, lwidth(vthin) lp(shortdash)) xtitle("估计系数") ///
+yline(0.1,lwidth(vthin) lp(dash)) ytitle("p值") ///
+legend(label(1 "估计系数核密度") label( 2 "p值"))  ///
+plotregion(style(none)) ///
+graphregion(color(white))  ///
+saving(安慰剂检验图.png,replace)
+//画图：系数
+dpplot coef1,xline(0.1039, lp(dash)) xlabel(-0.15(0.05)0.15) xtitle("虚假估计系数") ytitle("密度") scheme(tufte)
+//画图：P值
+dpplot pvalue1, xtitle("虚假P值") ytitle("密度") scheme(tufte)
+
+                                   ***多时点did时间安慰剂-政策型***
+//记住文件路径
+use  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta"
+//记住基准回归的真实系数 0.1039
+xtreg Patent DT Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
+
+//正式开始
+mat b = J(100,1,0)
+mat se = J(100,1,0) 
+mat p = J(100,1,0) 
+forvalues i=1/100{
+ use "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta",clear
+ xtset stkcd year
+ drop if treat==0
+ duplicates drop province year,force
+ xtset province year
+ gen nnn=1
+ bys province:gen bbb=sum(nnn)
+ drop if bbb==1
+ sample 1, count by(province)
+ keep province year
+ rename year policy_year
+ save 抽取年份.dta, replace
+ merge 1:m province using  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta"
+ xtset stkcd year
+ gen period = (year >= policy_year)
+ gen did = treat*period
+ qui xtreg Patent did Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
+ mat b[`i',1] = _b[did]
+ mat se[`i',1] = _se[did]
+ mat p[`i',1] = 2*ttail(e(df_r), abs(_b[did]/_se[did]))
+}
+svmat b, names(coef)
+svmat se, names(se)
+svmat p, names(pvalue)
+drop if pvalue1==.
+label var pvalue1 p值
+label var coef1 估计系数
+keep coef1 se1 pvalue1 
+twoway (kdensity coef1, yaxis(2)) (scatter pvalue1 coef1, msymbol(smcircle_hollow) mcolor(grey) yaxis(1)), ///
+xlabel(-0.1(0.02)0.1,nogrid format(%4.2f))  ///
+ytitle("p" "值",orientation(horizontal) axis(1)) ///
+ytitle("核" "密" "度",orientation(horizontal) axis(2)) ///
+ylabel(0(0.2)1,nogrid axis(1) format(%7.1f) angle(0)) ///
+ylabel(,axis(2) angle(0)) ///
+xline(0.1039, lwidth(vthin) lp(shortdash)) xtitle("估计系数") ///
+yline(0.1,lwidth(vthin) lp(dash)) ytitle("p值") ///
+legend(label(1 "估计系数核密度") label( 2 "p值"))  ///
+plotregion(style(none)) ///
+graphregion(color(white))  ///
+saving(安慰剂检验图.png,replace)
+//画图：系数
+dpplot coef1,xline(0.1039, lp(dash)) xlabel(-0.1(0.02)0.1) xtitle("虚假估计系数") ytitle("密度") scheme(tufte)
+//画图：P值
+dpplot pvalue1, xtitle("虚假P值") ytitle("密度") scheme(tufte)
+
+                                ***多期did混合检验***
+//记住文件路径
+use  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta"
+//记住基准回归的真实系数 0.1039
+xtreg Patent DT Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
+//查看对照组和实验组中的个体数量 2297
+bys treat:distinct stkcd
+
+//生成此数据的冲击时间变量，仅适用于本演示数据(已生成)
+gen aaa=year if DT==1
+bys province:egen action=min(aaa)
+drop aaa
+//生成分组变量，仅适用于本演示数据(已生成)
+bys stkcd:egen treat=max(DT)
+replace treat=1 if action<3000
+
+**正式开始***
+mat b = J(100,1,0)
+mat se = J(100,1,0) 
+mat p = J(100,1,0) 
+forvalues i=1/100{
+ use  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta" ,clear
+ xtset stkcd year
+ gen aaa=1
+ bys stkcd:gen bbb=sum(aaa)
+ sample 1 if bbb!=1, count by(stkcd)
+ drop if bbb==1
+ sample 2297, count
+ keep stkcd year
+ rename year policy_year
+ save 安慰剂抽取数据, replace
+ merge 1:m stkcd using  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta"
+ xtset stkcd year
+ gen treat_aw = (_merge == 3)
+ gen period = (year >= policy_year)
+ gen did = treat_aw*period
+ qui xtreg Patent did Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
+ mat b[`i',1] = _b[did]
+ mat se[`i',1] = _se[did]
+ mat p[`i',1] = 2*ttail(e(df_r), abs(_b[did]/_se[did]))
+}
+svmat b, names(coef)
+svmat se, names(se)
+svmat p, names(pvalue)
+drop if pvalue1==.
+label var pvalue1 p值
+label var coef1 估计系数
+keep coef1 se1 pvalue1 
+twoway (kdensity coef1, yaxis(2)) (scatter pvalue1 coef1, msymbol(smcircle_hollow) mcolor(grey) yaxis(1)), ///
+xlabel(-0.15(0.05)0.15,nogrid format(%4.2f))  ///
+ytitle("p" "值",orientation(horizontal) axis(1)) ///
+ytitle("核" "密" "度",orientation(horizontal) axis(2)) ///
+ylabel(0(0.2)1,nogrid axis(1) format(%7.1f) angle(0)) ///
+ylabel(,axis(2) angle(0)) ///
+xline(0.1039, lwidth(vthin) lp(shortdash)) xtitle("估计系数") ///
+yline(0.1,lwidth(vthin) lp(dash)) ytitle("p值") ///
+legend(label(1 "估计系数核密度") label( 2 "p值"))  ///
+plotregion(style(none)) ///
+graphregion(color(white))  ///
+saving(安慰剂检验图.png,replace)
+
+//画图：系数
+dpplot coef1,xline(0.1039, lp(dash)) xlabel(-0.15(0.05)0.15) xtitle("虚假估计系数") ytitle("密度") scheme(tufte)
+//画图：P值
+dpplot pvalue1, xtitle("虚假P值") ytitle("密度") scheme(tufte)
