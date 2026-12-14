@@ -1,4 +1,3 @@
-安慰剂检验
                                   ***普通因果回归 (非)平衡面板 随机构造解释变量的安慰剂检验***
 //基准回归
 reghdfe SDLA_w ESG_w SIZE_w LEV_w ROA_w GROWTH_w CF_w FA_w BOARD_w TOP1_w SOE_w MH_w,a(S YEAR INDUSTRY) vce(cluster S)
@@ -198,7 +197,7 @@ use  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dt
 xtreg Patent DT Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
 
 //正式开始
-mat b = J(100,1,0)
+mat b = J(100,1,0)///改为500或者1000
 mat se = J(100,1,0) 
 mat p = J(100,1,0) 
 forvalues i=1/100{
@@ -223,7 +222,7 @@ forvalues i=1/100{
 }
 svmat b, names(coef)
 svmat se, names(se)
-svmat p, names(pvalue)
+svmat p, names(pvalue)///得到100次循环虚构的时间和系数
 drop if pvalue1 ==.
 label var pvalue1 p值
 label var coef1 估计系数
@@ -252,69 +251,85 @@ use  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dt
 xtreg Patent DT Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
 
 //正式开始
-mat b = J(100,1,0)
-mat se = J(100,1,0) 
-mat p = J(100,1,0) 
-forvalues i=1/100{
- use "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta",clear
- xtset stkcd year
- drop if treat==0
- duplicates drop province year,force
- xtset province year
- gen nnn=1
- bys province:gen bbb=sum(nnn)
- drop if bbb==1
- sample 1, count by(province)
- keep province year
- rename year policy_year
- save 抽取年份.dta, replace
- merge 1:m province using  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta"
- xtset stkcd year
- gen period = (year >= policy_year)
- gen did = treat*period
- qui xtreg Patent did Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
- mat b[`i',1] = _b[did]
- mat se[`i',1] = _se[did]
- mat p[`i',1] = 2*ttail(e(df_r), abs(_b[did]/_se[did]))
+mat b = J(100,1,0)        // 新建矩阵b，100行1列，存储每一次安慰剂循环的did系数
+mat se = J(100,1,0)       // 新建矩阵se，存储系数标准误
+mat p = J(100,1,0)        // 新建矩阵p，存储did对应的p值
+
+forvalues i=1/100{        // 循环：一共做100次随机安慰剂抽样检验
+ use "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta",clear //每次循环重新读入原始数据
+ xtset stkcd year         // 设置面板：个体为股票stkcd，时间year
+ drop if treat==0         // 只保留原本是处理组的样本（仅在原来受政策影响的省份里面随机分配政策时间）
+ duplicates drop province year,force///强制删除，每个省每一年只保留一个数据，避免同一省份同一年多条记录干扰抽样
+ xtset province year      // 切换面板维度到省份，后面按省份来随机抽取政策实施年份
+ gen nnn=1                 ///生成一个都是1的变量
+ bys province:gen bbb=sum(nnn)  // 按省份计数，标记该省份有多少观测
+ drop if bbb==1                // 删除只有单期观测的省份，这类省份无法构造政策前后
+ sample 1, count by(province)  // 每个省份随机抽取一行（即随机抽取一个年份作为虚假政策实施时间）
+ keep province year            // 只保留省份+抽出来的虚假政策年份
+ rename year policy_year       // 重命名，标记为虚假政策发生年份
+ save 抽取年份.dta, replace    // 保存本次抽到的"虚假政策时间"文件，每个省只有一个时间节点
+ merge 1:m province using  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta" //唯一变的就是多了一个以省份为单位抽取到的处理年份
+ xtset stkcd year              // 切回股票-年份面板结构
+ gen period = (year >= policy_year) //生成虚拟变量：当年>=随机抽到的政策年=1，代表虚假政策已经实施
+ gen did = treat*period       // 构造虚假DID交互项：treat × 虚假政策时间period
+ qui xtreg Patent did Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd) //静默回归，不输出结果，固定效应+股票层面聚类标准误
+ mat b[`i',1] = _b[did]       // 将本次虚假did系数存入矩阵第i行
+ mat se[`i',1] = _se[did]     // 将本次标准误存入矩阵
+ mat p[`i',1] = 2*ttail(e(df_r), abs(_b[did]/_se[did])) // 计算t检验双侧p值
 }
-svmat b, names(coef)
-svmat se, names(se)
-svmat p, names(pvalue)
-drop if pvalue1==.
+
+svmat b, names(coef)          // 将系数矩阵转为变量coef1
+svmat se, names(se)          // 将标准误矩阵转为变量se1
+svmat p, names(pvalue)       // 将p值矩阵转为变量pvalue1
+drop if pvalue1==.           // 剔除缺失的p值（抽样失败、回归不收敛的样本）
 label var pvalue1 p值
 label var coef1 估计系数
-keep coef1 se1 pvalue1 
+keep coef1 se1 pvalue1        // 只保留我们关心的三个结果变量
+
+// 组合图：系数核密度 + 散点绘制p值，双Y轴
 twoway (kdensity coef1, yaxis(2)) (scatter pvalue1 coef1, msymbol(smcircle_hollow) mcolor(grey) yaxis(1)), ///
 xlabel(-0.1(0.02)0.1,nogrid format(%4.2f))  ///
 ytitle("p" "值",orientation(horizontal) axis(1)) ///
 ytitle("核" "密" "度",orientation(horizontal) axis(2)) ///
 ylabel(0(0.2)1,nogrid axis(1) format(%7.1f) angle(0)) ///
 ylabel(,axis(2) angle(0)) ///
-xline(0.1039, lwidth(vthin) lp(shortdash)) xtitle("估计系数") ///
-yline(0.1,lwidth(vthin) lp(dash)) ytitle("p值") ///
+xline(0.1039, lwidth(vthin) lp(shortdash)) xtitle("估计系数") /// // 竖线：基准回归真实系数位置
+yline(0.1,lwidth(vthin) lp(dash)) ytitle("p值") /// // 横线：10%显著性水平阈值
 legend(label(1 "估计系数核密度") label( 2 "p值"))  ///
 plotregion(style(none)) ///
 graphregion(color(white))  ///
 saving(安慰剂检验图.png,replace)
-//画图：系数
-dpplot coef1,xline(0.1039, lp(dash)) xlabel(-0.1(0.02)0.1) xtitle("虚假估计系数") ytitle("密度") scheme(tufte)
-//画图：P值
-dpplot pvalue1, xtitle("虚假P值") ytitle("密度") scheme(tufte)
 
-                                ***多期did混合检验***
+// 单图1：虚假系数分布密度图，dpplot适合展示安慰剂系数分布
+dpplot coef1,xline(0.1039, lp(dash)) xlabel(-0.1(0.02)0.1) xtitle("虚假估计系数") ytitle("密度") scheme(tufte)
+// 解读预期：大量随机虚假政策得到的系数集中在0附近，真实系数落在分布尾部，支持基准结果不是随机巧合
+
+// 单图2：虚假P值分布密度图
+dpplot pvalue1, xtitle("虚假P值") ytitle("密度") scheme(tufte)
+// 解读预期：随机安慰剂的p值应大致均匀分布；如果大量p<0.1集中，说明结果可能存在混淆因素，稳健性存疑
+
+                                ***多期did混合检验*** 虚构处理组也虚构政策冲击年份
+								clear
 //记住文件路径
 use  "D:\45code\day16 安慰剂检验\非平衡面板数据多时点DID数据.dta"
-//记住基准回归的真实系数 0.1039
+//记住基准回归的真实系数 0.1039，stkcd是个体代码
 xtreg Patent DT Size Age Lev Capex Agdp Pop i.year, fe cluster(stkcd)
 //查看对照组和实验组中的个体数量 2297
 bys treat:distinct stkcd
 
-//生成此数据的冲击时间变量，仅适用于本演示数据(已生成)
+// 生成此数据的冲击时间变量，仅适用于本演示数据(已生成)
+// 生成临时变量aaa：只有当DT=1（政策发生）时，记录对应的年份year，其余为缺失
 gen aaa=year if DT==1
+// 按省份分组，取每个省份aaa的最小值 → 得到该省份政策首次实施年份，存入action
 bys province:egen action=min(aaa)
+// 删除临时变量aaa，清理数据
 drop aaa
-//生成分组变量，仅适用于本演示数据(已生成)
+
+// 生成分组变量，仅适用于本演示数据(已生成)
+// 按个股stkcd分组：只要这家公司任意一期DT=1，treat就标记为1（该公司属于处理组）
 bys stkcd:egen treat=max(DT)
+// 如果政策首次实施年份 action < 3000，则把treat改为1
+// 这里大概率是演示数据的写法，正常年份是20xx，3000是一个阈值；现实里一般不会写<3000
 replace treat=1 if action<3000
 
 **正式开始***
