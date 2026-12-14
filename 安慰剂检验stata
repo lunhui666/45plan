@@ -1,4 +1,7 @@
                                   ***普通因果回归 (非)平衡面板 随机构造解释变量的安慰剂检验***
+《管理世界》实测：这个新安慰剂检验命令能帮你省下 50% 的时间（附Stata代码）推荐看这个公众号
+多时点DID保姆级教程(上)-平行趋势检验  这个公众号也行
+多时点DID保姆级教程(下)-安慰剂检验  这个公众号也行
 https://space.bilibili.com/145911386?spm_id_from=333.788.upinfo.head.click
 //基准回归
 reghdfe SDLA_w ESG_w SIZE_w LEV_w ROA_w GROWTH_w CF_w FA_w BOARD_w TOP1_w SOE_w MH_w,a(S YEAR INDUSTRY) vce(cluster S)
